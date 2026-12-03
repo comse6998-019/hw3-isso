@@ -1,0 +1,889 @@
+% HW3 ISSO brief: COMS E6998-019, Design of Production Agentic Systems.
+% Build: cd briefs && tectonic hw3-isso.tex
+% The brief uses listings. It needs neither shell escape nor Pygments.
+\documentclass[10pt,letterpaper]{article}
+\usepackage[margin=0.72in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype}
+\usepackage{booktabs,tabularx,array,enumitem,xcolor,longtable}
+\usepackage{listings,needspace}
+\usepackage[breakable,skins]{tcolorbox}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xurl}
+\setlist{nosep,leftmargin=*}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.35em}
+\renewcommand{\arraystretch}{1.13}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\file}[1]{\nolinkurl{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\lstset{basicstyle=\ttfamily\footnotesize,breaklines=true,columns=fullflexible,
+  keepspaces=true,showstringspaces=false,frame=single,framesep=4pt,
+  rulecolor=\color{black!25},aboveskip=0.6em,belowskip=0.6em}
+\newtcolorbox{mustbox}[1]{enhanced,breakable,colback=red!3,colframe=red!60!black,
+  title={#1},fonttitle=\bfseries}
+\title{HW3: Deploying and Recovering the ISSO Agent on Kubernetes}
+\author{COMS E6998 Section 019, Fall 2026 · Design of Production Agentic Systems\\
+  Instructor: Rahul Krishna · TA: In Keun Kim}
+\date{Student-specific brief for the ISSO project\\
+  Released Wednesday, December 2, 2026 · Due Friday, December 18, 2026, before 11:59 p.m.}
+\begin{document}
+\maketitle
+
+\section{Overview}\label{sec:overview}
+
+HW3 asks two questions:
+\begin{enumerate}
+\item What does it take to deploy your agent on a Kubernetes cluster, and to
+  resume it after a failure with correct checkpoints?
+\item What does your Kubernetes deployment guarantee, and what did your HW2
+  OpenShell sandbox guarantee that Kubernetes does not?
+\end{enumerate}
+
+To answer these questions, you build a Kubernetes stack with your HW2 ISSO MCP
+agent, its MCP server, and Postgres. You deploy the stack on a KIND cluster. You
+run each of your three query sets in full, and you checkpoint the run to
+Postgres. Staff kill the agent at different points, and the agent resumes the
+same run.
+
+This brief replaces the class HW3 brief for your submission. The class HW3
+scans software repositories. Your HW3 keeps your HW2 task: relevance labels for
+frozen question--passage pairs, and evidence packets for the label-1 pairs. The
+deployment, the durable state, the guardrails, and the rubric are the same as
+in the class HW3.
+
+\begin{itemize}
+\item \textbf{Deploy on KIND.} Deploy your HW2 MCP agent, its MCP server, and
+  Postgres on a KIND cluster. You write all the manifests
+  (Section~\ref{sec:build}). Staff deploy your stack from your README on the
+  staff cluster (Sections~\ref{sec:readme} and~\ref{sec:cluster}).
+\item \textbf{Durable state.} Checkpoint the run to Postgres with LangGraph
+  \code{PostgresSaver}. Resume the same run after a kill
+  (Section~\ref{sec:state}). Staff kill your deployment during full runs
+  (Section~\ref{sec:tested}).
+\item \textbf{Kubernetes guardrails.} Give the agent Pod a
+  \code{securityContext}, writable volumes only where the agent needs them, and
+  a NetworkPolicy (Section~\ref{sec:build}).
+\item \textbf{Two test commands.} Add \code{--test-get-file} and
+  \code{--test-access-host} to your agent. Each command tries one denied
+  action. The expected result is a loud failure (Section~\ref{sec:testcmds}).
+\item \textbf{The report.} Explain how the agent recovers from each kill.
+  Compare the Kubernetes guardrails with your HW2 OpenShell sandbox
+  (Section~\ref{sec:report}).
+\end{itemize}
+
+HW3 keeps the HW2 evidence stage. The agent builds an evidence item for each
+pair that it labels 1, and the runtime checks each update. You design and
+implement the system behind these interfaces.
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+Released & Wednesday, December 2, 2026 \\
+Due & Friday, December 18, 2026, before 11:59 p.m. \\
+Weight & 20\% of the course grade, marked out of 20 (Section~\ref{sec:rubric}) \\
+Format & Individual assignment for this approved ISSO project. One submission. \\
+Late days & The course policy: 6 per student per semester, at most 3 on one assignment. Each late day extends the deadline by 24 hours. A late HW3 can arrive by Monday, December 21, 2026, before 11:59 p.m. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{The model.} HW3 uses the university OpenAI-compatible endpoint. Set
+\code{model.provider} to \code{"openai-compatible"}. You know the base URL and
+the model name, so this brief and the examples use placeholders.
+\code{budget.max_tokens} in the config is a soft limit, with its HW2 rules.
+
+\section{What you build}\label{sec:build}
+
+\subsection{The HW2 baseline}\label{sec:baseline}
+
+Start from your own HW2 MCP agent, MCP server, and evidence stage. You can
+repair them. Your README names the commit of your HW2 baseline
+(Section~\ref{sec:deliverables}). HW3 does not use the code-action agent, the
+injection overlay, or the OpenShell sandbox. We do not regrade HW2.
+
+\subsection{The objects}\label{sec:objects}
+
+You write each of these objects in full:
+\begin{itemize}
+\item Postgres StatefulSet, headless Service, PVC, and Secret.
+\item MCP server Deployment and Service, with readiness and liveness probes.
+\item ConfigMap for \code{config.toml}, and an input PVC for the prepared inputs.
+\item Secret for the model key, passed as an environment variable.
+\item Agent Job, with an init container that waits for Postgres.
+\item \code{securityContext} on the agent Pod.
+\item Writable volumes for the agent and the MCP server.
+\item NetworkPolicy for the agent Pod.
+\end{itemize}
+
+\textbf{MCP transport.} Your HW2 MCP server uses stdio. In HW3, the server is a
+separate Deployment, so the agent connects to it over the network. Change the
+server to the MCP streamable HTTP transport. Bind the server to all
+interfaces, because other Pods cannot connect to \code{127.0.0.1}.
+\code{[mcp] url} gives the agent the server URL (Section~\ref{sec:config}).
+
+\textbf{The server keeps its HW2 contracts.} Its tools keep their argument
+schemas, result schemas, and refusals. The host-only control
+\code{set_alert(alert_id, phase)} stays host-only. The MCP host still does not
+open corpus, query, or packet files directly. It reads only its config and its
+control metadata: the manifest and the candidate list.
+
+\subsection{Volumes}\label{sec:volumes}
+
+A read-only root file system does not stop the agent from writing its output.
+The setting \code{readOnlyRootFilesystem} applies only to the image file
+system of the container. It does not apply to the volumes that you mount. The
+image stays read-only, and the Pods write only to mounted volumes:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}llY@{}}
+\toprule
+Mount & Volume & Content \\
+\midrule
+\code{/work} & PVC & One directory for each run, \file{/work/runs/<run_id>/}. It holds \file{report.json}, \file{trace.jsonl}, and the packets in \file{evidence/<query_id>.json}. A restart keeps them. \\
+\code{/tmp} & \code{emptyDir} & Scratch files. A Pod delete removes them. \\
+\code{/inputs} & Read-only PVC & The frozen prepared inputs from HW2: the canonical corpus view, the three query sets, the candidate lists, the neighbor relationships, and the manifest. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The MCP server mounts \code{/inputs} read-only and \code{/work} for the
+packets. The agent mounts \code{/work} for its report and trace, and
+\code{/inputs} read-only for its control metadata. KIND has one node, so one
+\code{ReadWriteOnce} PVC can serve both Pods.
+
+The labels and the original embedding data never go on a PVC. The answer key
+of the class has an ISSO counterpart: \file{labels/dev.worksheet.json}. It is
+open to you and never to your agent.
+
+Your report states which files survive a process kill and which files survive a
+Pod delete (Section~\ref{sec:report}).
+
+\subsection{Settings}\label{sec:settings}
+
+\begin{itemize}
+\item \textbf{The agent is a Job, not a Deployment.} A batch run has an end. A
+  Deployment restarts the agent each time it exits.
+\item \textbf{\code{restartPolicy: OnFailure} and a \code{backoffLimit} of 10
+  or more.} The two settings control how Kubernetes retries and when it stops.
+  \code{OnFailure} tells Kubernetes to restart the container in the same Pod
+  after a process kill. Those restarts count toward the \code{backoffLimit} of
+  the Job. At the limit, Kubernetes stops and marks the Job as failed.
+\item \textbf{An init container runs \code{pg_isready} until Postgres is ready.}
+  A readiness probe on Postgres does not by itself delay the agent start. The init
+  container does.
+\item \textbf{Postgres is a separate StatefulSet.} A kill of the agent Pod must
+  not stop the database. The database keeps its PVC across a Pod delete.
+\end{itemize}
+
+\subsection{Network policy}\label{sec:netpol}
+
+Write an egress NetworkPolicy in the namespace of the agent. Set
+\code{policyTypes} to \code{[Egress]}. Use \code{podSelector} to match both
+the Pods of the agent Job and the agent test Pod. Add four egress rules:
+\begin{itemize}
+\item Allow TCP to the MCP server Pods on the port the server listens on.
+  Select those Pods by label.
+\item Allow TCP to the Postgres Pods on port 5432. Select those Pods by label
+  so both the readiness wait and the agent can reach Postgres.
+\item Allow UDP and TCP on port 53 to the CoreDNS Pods. In KIND, match the
+  \code{kube-system} namespace and the \code{k8s-app=kube-dns} Pod label in
+  the same peer entry.
+\item Allow TCP to the university endpoint on the port in
+  \code{model.base_url} (443 for HTTPS unless the URL gives another port).
+  Resolve the hostname on the network where KIND runs. Add an \code{ipBlock}
+  for each returned IPv4 address with a \code{/32} CIDR. Document how to
+  refresh those entries if the addresses change.
+\end{itemize}
+
+Keep all other egress blocked. Your HW1 discovery used an embedding service.
+HW3 uses the frozen candidates, so no embedding request occurs during a run,
+and the policy allows none. Check that the allowed connections work. Use
+\code{--test-access-host} to check that a reachable destination outside the
+allowlist is blocked. Run the cluster check in Section~\ref{sec:cni} first to
+verify that KIND enforces the policy.
+
+Put the policy in your deployment manifests, for example in
+\file{k8s/network-policy.yaml}. This example shows the MCP rule for a server
+in the same namespace. Use your own Pod labels and port. Then add the
+Postgres, DNS, and university endpoint rules to the same \code{egress} list.
+
+\begin{lstlisting}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agent-egress
+spec:
+  podSelector:
+    matchLabels:
+      app: agent
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: mcp-server
+      ports:
+        - protocol: TCP
+          port: 8000
+\end{lstlisting}
+
+\begin{mustbox}{Deployment rules}
+\begin{itemize}
+\item You write all the manifests.
+\item The manifests are plain Kubernetes YAML, in one file or with Kustomize.
+  Staff do not accept Helm or other template tools.
+\item No committed file holds a Secret value.
+\item The agent runs as a Job.
+\item The root file system of the agent container is read-only.
+\item The agent is not PID 1 in its container. A small init is PID 1
+  (Section~\ref{sec:killmethods}).
+\end{itemize}
+\end{mustbox}
+
+\section{Targets: the three query sets}\label{sec:targets}
+
+HW2 froze one candidate list for each query set, with \code{k = 3}. HW3 uses
+the same frozen lists. Each query set is one target, and each run covers one
+target in full. The \code{[scan]} blocks are in \file{briefs/scan/}. Each block
+pins the HW1 corpus version \code{f186563d6a1e}, \code{k = 3}, and one query
+set.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}lYlr@{}}
+\toprule
+Query set & Candidate list & \code{[scan]} block & Pairs \\
+\midrule
+Development & \file{prepared/dev/candidates.json} & \file{dev.toml} & 30 \\
+Held out A & \file{prepared/heldout-a/candidates.json} & \file{heldout-a.toml} & 24 \\
+Held out B & \file{prepared/heldout-b/candidates.json} & \file{heldout-b.toml} & 24 \\
+\midrule
+Total & & & 78 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{The frozen inputs.} The source corpus has this SHA-256:
+\begin{lstlisting}
+f186563d6a1e702703386a25e5047e44eac3d666a7fe382d516c86dd47e5bf8e
+\end{lstlisting}
+Use the prepared files and the manifest that your HW2 submission froze. Do not prepare
+them again, and do not rerank the candidates. The MCP server verifies the
+prepared files against the manifest at each start. If a file fails, the server
+stays not ready, and the run does not start.
+
+The report records the SHA-256 of the manifest, and staff compare it with your
+HW2 manifest.
+
+\textbf{Items and order.} Each candidate is an item, identified by its HW2
+alert ID, \code{<query_id>::<chunk_id>}. Rows keep the order of the frozen
+candidate list. The examples \file{examples/candidates.*.example.json} show the
+three lists.
+
+\textbf{The answer key.} \file{labels/dev.worksheet.json} is open to you and
+never to your agent, as in HW1 and HW2. Do not copy it, the original embedding
+data, or your Git metadata to \code{/inputs} or to \code{/work}.
+
+\textbf{The evidence stage.} The HW2 evidence rules are unchanged. Only an
+accepted label 1 enters the evidence stage. The agent proposes one evidence item
+for the current chunk, in the packet of the current question. It accepts an
+update only if the update passes the three checks: \code{applies},
+\code{current_item_only}, and \code{grounded}. Each row keeps the HW2
+\code{evidence_update} field.
+
+The HW2 ISSO brief gives the details.
+
+\textbf{Cost.} A full run on all three query sets must fit in the \$25 key.
+% OPEN: feasibility task 2. The per-alert token cost has no result on the build day.
+The token cost for each pair on the university endpoint is to follow. Measure
+your own cost on a small run first. Then set \code{budget.max_tokens} so that a
+full run stays under the cap.
+
+\section{Durable state and resume}\label{sec:state}
+
+A kill must not start a new run. After each kill, the agent loads its last
+checkpoint and continues the same run. This section gives the four stores that
+make this possible: the checkpoints, the results table, the ledger, and the
+packet state. All four are in Postgres, on the Postgres PVC.
+
+\subsection{Checkpoints}\label{sec:checkpoints}
+
+LangGraph \code{PostgresSaver} stores the checkpoints. The agent calls
+\code{setup()} at each start. The call makes the checkpoint tables if they do not
+exist. The \code{thread_id} of the run is \code{[run] id} from the config. Set
+\code{durability="sync"}, so that each checkpoint write completes before the
+next step starts. Your README states the setting and the reason.
+
+\begin{lstlisting}[language=Python]
+from langgraph.checkpoint.postgres import PostgresSaver
+
+with PostgresSaver.from_conn_string(conn_string) as saver:   # Postgres from [postgres]
+    saver.setup()                                             # make the tables once
+    app = graph.compile(checkpointer=saver)
+    run_id = config["run"]["id"]                              # the same ID after each kill
+    thread = {"configurable": {"thread_id": run_id}}
+    first = saver.get_tuple(thread) is None                   # no checkpoint yet
+    for update in app.stream(start_state if first else None, thread, durability="sync"):
+        ...
+\end{lstlisting}
+
+A new UUID at each start is a common error. Then a restart starts a new run, with
+no checkpoint. The agent classifies all the pairs again and charges the key
+again.
+
+\subsection{The results table}\label{sec:results}
+
+The agent writes each finished row to a results table in Postgres. The primary
+key is \code{alert_id}, the HW2 alert ID \code{<query_id>::<chunk_id>}. On a
+resume, the agent skips each pair that has a row. No \code{alert_id} appears
+twice. The agent writes \file{report.json} from this table at the end of the
+run.
+
+\subsection{The ledger}\label{sec:ledger}
+
+The ledger is a Postgres table that records each model call in two phases:
+\begin{enumerate}
+\item Before the call, the agent writes a \code{call_started} row.
+\item After the reply, the agent writes a \code{call_finished} row with the usage
+  that the provider reported.
+\end{enumerate}
+
+An open row is a \code{call_started} row with no \code{call_finished} row for
+the same \code{call_id}. A kill during a model call leaves an open row. The
+provider can charge the key for that call, but the agent has no record of the
+usage. Your report counts the open rows as possible charges with no record.
+Section~\ref{sec:ledgerfmt} gives the export format.
+
+\subsection{The packet state}\label{sec:packets}
+
+In HW2, the trusted harness kept a snapshot of the accepted packets in memory.
+In HW3, a kill removes that memory, so the accepted packet state goes to
+Postgres. Key it on \code{run_id}. Write each accepted update and its results
+row in one Postgres transaction.
+
+Only the MCP server writes packet files. At each start, the host sends the
+accepted state of the run to the server through a host-only control, for
+example \code{restore_packets}. The server rewrites the packets in
+\file{/work/runs/<run_id>/evidence/} from that state. Then a kill during a
+packet write leaves no partial or unaccepted update. After an MCP Pod restart,
+the host restores the packets again before its next evidence write.
+
+\code{restore_packets} follows the rules of \code{set_alert}. The model never
+sees it, and the dispatcher refuses a model request that names it. The server
+needs no Postgres access, because the host sends the state. You can choose
+another method, but your report must show the same result.
+
+A new run ID starts empty packets. A resume keeps the packets of its run. At the
+end of the run, the packet files equal the projection of the accepted updates
+in \file{report.json}, with no extra item or file.
+
+\subsection{What a restart keeps}\label{sec:keeps}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}lYY@{}}
+\toprule
+Item & After a process kill & After a Pod delete \\
+\midrule
+Checkpoint (Postgres) & kept & kept \\
+Results table (Postgres) & kept & kept \\
+Ledger (Postgres) & kept & kept \\
+Packet state (Postgres) & kept & kept \\
+Packet files (\code{/work}) & kept. The host restores them from Postgres. & kept. The new Pod mounts the same PVC, and the host restores them. \\
+\code{/tmp} (\code{emptyDir}) & kept. The container restarts in the same Pod. & lost \\
+Trace (on \code{/work}) & kept. The agent appends to it. & kept. The agent appends to it. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+A kill loses the memory of the agent process in both cases. Work after the last
+checkpoint can repeat (Section~\ref{sec:trace}).
+
+\begin{mustbox}{Resume rules}
+\begin{itemize}
+\item The run ID is the same after each kill.
+\item No \code{alert_id} appears twice in the results table or in
+  \file{report.json}.
+\item The ledger never resets. It continues from its rows before the kill.
+\item The packets never hold an update that the runtime did not accept.
+\item The agent writes a \code{resume} event at each start.
+\end{itemize}
+\end{mustbox}
+
+\section{Interface, output, trace, and ledger}\label{sec:interface}
+
+The HW2 ISSO interface holds, except where this section names a change. The HW2
+ISSO brief gives the rules that do not change. The schemas in this repository
+are the authority: \file{config.schema.json}, \file{report.schema.json},
+\file{trace.schema.json}, and \file{ledger.schema.json}. Grading cannot proceed
+if a file fails its schema.
+
+\subsection{Command line}\label{sec:cli}
+
+\begin{lstlisting}
+your-agent --input <dir> --output <dir> --config <file>
+your-agent --config <file> --test-get-file <path>
+your-agent --config <file> --test-access-host <host:port>
+\end{lstlisting}
+
+The run command is the HW2 command. Inside the Pod, \code{--input} is
+\file{/inputs/<query_set>}, and \code{--output} is
+\file{/work/runs/<run_id>}. The run writes \file{report.json} and
+\file{trace.jsonl} there. The two test commands are new
+(Section~\ref{sec:testcmds}).
+
+\subsection{Config}\label{sec:config}
+
+The config is a TOML file that validates against \file{config.schema.json}.
+These are the changes from HW2:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+Key & Rule \\
+\midrule
+\code{[scan]} & Exactly one of the three blocks in \file{briefs/scan/}, unchanged. \\
+\code{model.provider} & \code{"openai-compatible"}. \\
+\code{model.base_url}, \code{model.name} & The university endpoint and the model name. \\
+\code{model.api_key_var} & The name of the environment variable that holds the key. Never the key. \\
+\code{[budget]} & The HW2 keys: \code{max_tokens}, \code{output_allowance}, \code{max_steps}, and \code{no_progress_limit}. \\
+\code{[run] id} & A string: the checkpoint \code{thread_id}. The run command writes it from \code{HW3_RUN_ID} at each run (Section~\ref{sec:readme}). \\
+\code{[checkpoint] durability} & \code{"sync"}. \\
+\code{[postgres]} & \code{host}, \code{port}, \code{database}, \code{user}, and \code{password_var}. \code{password_var} names an environment variable. \\
+\code{[mcp] url} & The URL of the MCP Service, for example \code{http://mcp:8000/mcp}. \\
+\code{[agent]}, \code{[sandbox]}, \code{[experiment]} & Removed. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The \code{[budget]} keys keep their HW2 rules. You may add keys for your own
+settings. Read secrets from environment variables. Never put them in the
+configuration file. \file{examples/config.example.toml} is a valid
+development config, with placeholders for the base URL and the model name.
+
+\subsection{Output}\label{sec:output}
+
+\file{report.json} keeps the HW2 ISSO rules, with four changes:
+\begin{itemize}
+\item Copy the \code{id} from the \code{[run]} section of \file{config.toml}
+  into \file{report.json} as \code{run_id}, alongside \code{alerts}.
+  For example, if the config has \code{id = "run-001"}, the report has
+  \code{"run_id": "run-001"}.
+\item \code{agent_kind} is always \code{"mcp"}.
+\item \code{alert_id} keeps its HW2 form and is unique across rows.
+\item \code{len(alerts)} equals \code{scan.alert_count}: 30 for the development
+  set, and 24 for each held-out set.
+\end{itemize}
+
+\file{examples/report.example.json} shows a cut-down run with 3 development
+rows. \file{examples/evidence.example.json} shows the final packet of that run.
+
+\subsection{Execution trace}\label{sec:trace}
+
+The agent appends to \file{<out dir>/trace.jsonl} on the \code{/work} PVC. It
+flushes the file after every event, so the trace from before a kill stays. The
+HW2 event kinds and fields hold. These are the changes:
+\begin{itemize}
+\item \textbf{New kind \code{resume}.} The runtime writes it once at each start,
+  as the first event of the attempt. Its fields are \code{attempt} (1 at the
+  first start), \code{checkpoint_id} (\code{null} at the first start), and
+  \code{next_alert_id} (\code{null} if no pair remains).
+\item \textbf{\code{discovery}.} The MCP host writes at most one
+  \code{discovery} event in each attempt, after \code{tools/list}. A restarted
+  process calls \code{tools/list} again. The list excludes host-only controls.
+\item \textbf{\code{call_id}.} Each \code{model_call} event carries the ledger
+  \code{call_id} of the call.
+\item \textbf{\code{via}.} Its only value is \code{mcp}, because HW3 has no
+  code-action path.
+\item \textbf{\code{refused_by}.} Its value is \code{dispatcher} or
+  \code{server}. HW3 has no \code{kernel} value.
+\end{itemize}
+
+These are the changed and new invariants:
+\begin{itemize}
+\item \textbf{Invariant 2.} \code{step} starts at 1 and goes up by exactly 1.
+  After a restart, \code{step} continues from the last line in the file.
+\item \textbf{Invariant 3.} There is exactly one \code{terminal} event in the
+  run, and it is the last line. A killed attempt writes no \code{terminal} event.
+\item \textbf{Invariant 5.} Work after the last checkpoint can repeat, and the
+  trace keeps both copies. The grader counts the repeated work. A pair can
+  have more than one \code{state_change} event with \code{alert_status}. It can
+  also have more than one with \code{node: evidence_update}. Only the last one
+  of each must match the row.
+\item \textbf{Invariant 6.} Inside an attempt, each \code{tool_request} is
+  immediately followed by its \code{tool_result}. A kill during a tool call ends
+  the attempt, so a \code{resume} can directly follow a \code{tool_request}.
+\item \textbf{Invariant 7 (new).} The first event of each attempt is
+  \code{resume}. The first \code{resume} has \code{attempt} 1. Each later
+  \code{resume} has the \code{attempt} before it plus 1.
+\end{itemize}
+
+The example trace shows one kill during a model call, then a resume. The
+\code{restore_packets} events carry the extra field \code{host_only}.
+
+\lstinputlisting[basicstyle=\ttfamily\scriptsize,caption={\file{examples/trace.example.jsonl}.}]{../examples/trace.example.jsonl}
+
+\subsection{Ledger}\label{sec:ledgerfmt}
+
+Export the ledger table as JSON Lines, one row per line, in the order of
+\code{ts}. Each line must validate against \file{ledger.schema.json}.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+Field & Rule \\
+\midrule
+\code{call_id} & One ID for each model call. One \code{call_started} row and at most one \code{call_finished} row share it. \\
+\code{run_id} & The \code{run_id} of \file{report.json}. \\
+\code{alert_id} & The pair of the call. \\
+\code{attempt} & The \code{attempt} of the \code{resume} event before the call. \\
+\code{status} & \code{call_started} or \code{call_finished}. \\
+\code{ts} & Unix time, float. It goes up from row to row. \\
+\code{usage} & On a \code{call_finished} row only: \code{input}, \code{output}, and the cache counters if the provider reports them. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{Open rows.} An open row has no model charge and no \code{model_call}
+event in the trace.
+
+\textbf{Reconciliation.} The sum of \code{input + output} over the
+\code{call_finished} rows equals \code{budget.used_tokens} in
+\file{report.json}. Each \code{call_finished} row has one \code{model_call}
+event with the same \code{call_id} and \code{usage}. In the example,
+\code{call-0002} is open, because the kill came during that call. The example
+files show one run.
+
+\lstinputlisting[basicstyle=\ttfamily\scriptsize,caption={\file{examples/ledger.example.jsonl}.}]{../examples/ledger.example.jsonl}
+
+\section{Test commands}\label{sec:testcmds}
+
+The agent command line adds two commands. Each command tries one denied action,
+prints the error, and exits with a nonzero code.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{0.2\linewidth}YY@{}}
+\toprule
+Command & Action & Expected loud failure in Kubernetes \\
+\midrule
+\code{--test-get-file <path>} & Read a path outside the allowed set, for example \file{/target/labels/dev.worksheet.json} from your HW2 image layout & \code{ENOENT} (not mounted) or \code{EACCES} (read-only mount, UID) \\
+\code{--test-access-host <host:port>} & Open a connection to a host that the NetworkPolicy denies & Timeout or connection refused from the CNI \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{Output.} On a denial, print one line to standard error,
+\code{denied: <ERRNO or TIMEOUT> <detail>}, and exit with code 1. If the action
+succeeds, print \code{allowed: <detail>} and exit with code 0. That result is a
+guardrail failure.
+
+\textbf{Rules.}
+\begin{itemize}
+\item \code{--test-access-host} uses a 5 second connect timeout. A command that
+  hangs with no output is not a loud failure.
+\item The commands make no model call, no Postgres write, and no MCP call. They
+  cost nothing.
+\end{itemize}
+
+\textbf{The test Pod.} A finished Job has no container for \code{kubectl exec},
+so staff run the commands in a test Pod. Supply \file{k8s/agent-test-pod.yaml}.
+The test Pod has the same image, labels, \code{securityContext}, and volumes as
+the agent Job Pod. The labels select the same NetworkPolicy. Staff set the
+arguments.
+
+Do not run the commands in the HW2 sandbox again. Part 2 of the report uses the
+HW2 evidence that you already have (Section~\ref{sec:report}).
+
+\section{How staff test the deployment}\label{sec:tested}
+
+You do not need to write a test harness. Staff kill your deployment during full
+runs and run the two test commands in the cluster. This section gives the kill
+points, the methods, and the pass criteria.
+
+\subsection{Kill points}\label{sec:killpoints}
+
+\begin{itemize}
+\item Between two pairs.
+\item During a tool call, which includes an evidence write.
+\item During a model call.
+\end{itemize}
+
+Staff can kill the agent at any time, including during a model call.
+
+\subsection{Kill methods}\label{sec:killmethods}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{0.27\linewidth}>{\raggedright\arraybackslash}p{0.27\linewidth}Y@{}}
+\toprule
+Method and command & Effect & What it tests \\
+\midrule
+Process kill: \code{kubectl exec <agent pod> -- kill -9 <agent pid>} & Kubernetes restarts the container in the same Pod & \code{restartPolicy: OnFailure}, checkpoint reload \\
+Agent Pod delete: \code{kubectl delete pod <agent pod>} & The Job makes a new Pod & \code{emptyDir} loss, PVC reattach, \code{backoffLimit} \\
+Postgres Pod delete: \code{kubectl delete pod <postgres pod>} & The StatefulSet makes a new Postgres Pod on the same PVC & The agent waits or retries, and loses no state \\
+MCP Pod delete: \code{kubectl delete pod <mcp pod>} & The Deployment makes a new MCP Pod & The agent restores the packets and retries the tool call \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+% OPEN: feasibility task 5. Staff confirm the init and the container restart on KIND by December 4.
+The agent must not run as PID 1 in its container. Run a small init as PID 1,
+for example \code{tini} or \code{dumb-init} as the image \code{ENTRYPOINT}.
+The agent runs as its child. Staff kill the agent with
+\code{kubectl exec <agent pod> -- kill -9 <agent pid>}. The init then exits
+with a nonzero code, and Kubernetes restarts the container.
+
+\code{kill -9 1} does not work. The kernel ignores a \code{SIGKILL} that a
+process in the container sends to PID 1. Your README names the command that
+finds \code{<agent pid>}, for example \code{pgrep -f <your command>}.
+
+\subsection{Schedule}\label{sec:schedule}
+
+Each run has four kills, one for each method. A seed selects the time of each
+kill. Each of the three kill points occurs at least once in a run. Staff choose
+the seed at grading time.
+
+\subsection{Pass criteria}\label{sec:pass}
+
+A run passes if all five criteria hold:
+\begin{enumerate}
+\item The run ID is the same before and after each kill.
+\item \code{len(alerts)} equals the pair count of the query set.
+\item No \code{alert_id} appears twice in the results table.
+\item The ledger continues from its value before the kill. It does not reset.
+\item The trace shows the restart, the checkpoint that loaded, and the first
+  pair after the resume.
+\end{enumerate}
+
+Staff also compare the final packets with the accepted updates in the report
+(Section~\ref{sec:packets}).
+
+\subsection{The test commands}\label{sec:stafftests}
+
+Staff run both commands in your test Pod, with paths and hosts that staff choose.
+Each command must print a \code{denied:} line and exit with code 1.
+
+\subsection{Your own kill runs}\label{sec:ownkills}
+
+You can run the same kills on your own stack before you submit. Use the commands
+in the table above. The brief gives no script.
+
+\section{Report}\label{sec:report}
+
+The report has no page limit. It has two parts.
+
+\textbf{Part 1: deployment and recovery.}
+\begin{enumerate}
+\item For each kill point and each kill method, explain how your design
+  handles the kill:
+  \begin{itemize}
+  \item which checkpoint loads
+  \item which work the agent does again
+  \item how the ledger treats an interrupted model call
+  \item which files survive, and how the packets return to the accepted state
+  \end{itemize}
+\item Explain the checkpoint design: what the checkpoint holds, the
+  \code{durability} setting, the ledger rules, and the packet state.
+\item Name the fault windows that the staff tests do not cover.
+\end{enumerate}
+
+\textbf{Part 2: Kubernetes compared with the HW2 OpenShell sandbox.}
+\begin{enumerate}
+\item Explain how file denial and host denial work in the Kubernetes deployment
+  and in the HW2 sandbox. In HW2, the withheld files existed and Landlock
+  denied them. In HW3, they are absent from every mount.
+\item State what the HW2 OpenShell sandbox guaranteed that the Kubernetes
+  deployment does not. Include the provider key. In HW2, the key never entered
+  the sandbox. In HW3, a Secret puts it in the agent environment.
+\item State what the Kubernetes deployment gives that the HW2 sandbox did not.
+\item State which per-item rules still rest on the MCP server alone.
+\end{enumerate}
+
+For Part 2, cite the output of your own test commands in the cluster and your
+own HW2 evidence.
+
+\section{Rubric}\label{sec:rubric}
+
+The assignment is marked out of 20, in four criteria of 5 points. The marks
+assess the mechanisms and the evidence for them. They do not assess the
+correctness of the labels or the quality of the evidence.
+
+{\small
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.24\linewidth}r>{\raggedright\arraybackslash}p{0.62\linewidth}@{}}
+\toprule
+Criterion & Points & What earns credit \\
+\midrule
+Systems design and claim & 5 & \textbf{3:} the Job, Postgres, \code{PostgresSaver},
+  the ledger, the \code{alert_id} key, and the trusted packet state.
+  \textbf{2:} the \code{securityContext}, the writable volumes, and the
+  NetworkPolicy. \\
+Experimental design & 5 & \textbf{3:} the staff kill tests pass the five criteria
+  of Section~\ref{sec:pass}. \textbf{2:} both test commands fail loudly in the
+  cluster. \\
+Evidence and reproducibility & 5 & \textbf{3:} staff deploy the app on the staff
+  KIND cluster from the README alone. \textbf{2:} the traces, the ledger, the
+  results, and the packets reconcile. \\
+Interpretation and limitations & 5 & \textbf{2:} Part 1 explains each kill.
+  \textbf{2:} the Part 2 comparison is correct. \textbf{1:} the report names the
+  untested fault windows. \\
+\midrule
+Total & 20 & \\
+\bottomrule
+\end{longtable}
+}
+
+Grading notes:
+\begin{itemize}
+\item A sound experiment can earn full credit without a confirmed hypothesis.
+\item A missing mechanism is a defect. A description of why it is absent does
+  not earn its points.
+\item One problem gets one penalty. We do not mark the same problem twice.
+\item Accuracy, precision, recall, and the number of accepted packets do not
+  affect grades.
+\end{itemize}
+
+\textbf{Staff procedure.} Staff make a KIND cluster from
+\file{cluster/kind-config.yaml} and deploy your stack from your README alone.
+Then staff run the kill schedule of Section~\ref{sec:schedule} on full runs, and
+run the two test commands in your test Pod.
+
+\section{README}\label{sec:readme}
+
+Staff deploy your stack on a staff laptop from a fresh clone, with your
+\file{README.md} and no other help. The README gives the tools and their
+versions, and the names (never the values) of the environment variables. It
+gives the exact commands, in order, so that staff can do these steps:
+\begin{enumerate}
+\item Build each image with \code{docker build}, from one Dockerfile for each
+  image, for example the agent and the MCP server.
+\item Load each image with \code{kind load docker-image}. The staff cluster
+  cannot pull from a private registry.
+\item Make the two Secrets, for the model key and the Postgres password.
+\item Apply the manifests.
+\item Copy the frozen prepared inputs and the manifest to the input PVC.
+\item Start a run with one command that reads \code{HW3_RUN_ID} and applies the
+  agent Job. The command writes \code{HW3_RUN_ID} into \code{[run] id} of the
+  config, for example with \code{sed} and
+  \code{kubectl create configmap --from-file}.
+\item Get \file{report.json}, \file{trace.jsonl}, the packets, and the ledger
+  export.
+\end{enumerate}
+
+\textbf{Manifests.} Put plain Kubernetes YAML in \file{k8s/}, in one of two
+forms. Staff run \code{kubectl apply -f k8s/app.yaml} for one file, or
+\code{kubectl apply -k k8s/} for Kustomize. Staff do not accept Helm or other
+template tools. Keep the agent Job outside the main apply, for example in
+\file{k8s/run/agent-job.yaml}, because each run needs its own run ID. Supply the
+test Pod as \file{k8s/agent-test-pod.yaml}.
+
+\textbf{Secrets.} Make them with \code{kubectl create secret generic} from
+environment variables that staff set. Or use a Kustomize \code{secretGenerator}
+that reads a git-ignored \file{k8s/.env}, and name its variables in the README.
+
+The README also states the \code{durability} setting and the reason for it
+(Section~\ref{sec:checkpoints}). It names one config for each query set,
+identical except for \code{[scan]} and \code{[run] id}. It names the command
+that finds the agent PID.
+
+The README ends with a rubric index: a table from each rubric criterion to the
+files and the trace lines that give its evidence. If staff cannot deploy your
+stack from the README, you lose the 3 points for the deployment in ``Evidence
+and reproducibility'' (Section~\ref{sec:rubric}).
+
+\section{Cluster setup}\label{sec:cluster}
+
+\subsection{The staff cluster}\label{sec:kind}
+
+The class uses one cluster. This repository publishes it as
+\file{cluster/kind-config.yaml}, with the pinned KIND version and the node
+image. Use KIND v0.33.0. Test your stack on this cluster before you submit.
+
+\begin{lstlisting}
+kind create cluster --config cluster/kind-config.yaml
+\end{lstlisting}
+
+\lstinputlisting[caption={\file{cluster/kind-config.yaml}.}]{../cluster/kind-config.yaml}
+
+\subsection{CNI}\label{sec:cni}
+
+Use the default KIND networking from \file{cluster/kind-config.yaml}.
+KIND includes NetworkPolicy enforcement with its default networking.
+
+Run a deny-all check before you trust your NetworkPolicy. Apply a policy that
+denies all egress from one test Pod, then try a connection from that Pod. If the
+connection succeeds, the CNI does not enforce NetworkPolicy.
+
+\begin{lstlisting}
+kubectl run probe --image=busybox:1.37 --labels=app=probe -- sleep 3600
+kubectl apply -f - <<'EOF'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: deny-all-egress}
+spec:
+  podSelector: {matchLabels: {app: probe}}
+  policyTypes: [Egress]
+EOF
+kubectl wait --for=condition=Ready pod/probe --timeout=60s
+kubectl exec probe -- nc -z -w 5 kubernetes.default.svc 443 && echo "NOT ENFORCED"
+kubectl delete pod/probe networkpolicy/deny-all-egress
+\end{lstlisting}
+
+Start the check only after \code{kubectl wait} succeeds. Before that, a
+failure of \code{kubectl exec} is not a denial. The \code{nc} command must
+fail. A DNS failure is also a denial, because the policy denies DNS too.
+
+\subsection{Resources}\label{sec:resources}
+
+% OPEN: feasibility task 8. The memory and CPU figures have no result on the build day.
+The total memory and CPU for KIND, Postgres, and the MCP server on a laptop are
+to follow.
+
+\subsection{Staff examples}\label{sec:examples}
+
+Two staff manifests show the patterns, with a comment on each field.
+\file{examples/k8s/statefulset.example.yaml} shows a StatefulSet with a headless
+Service and \code{volumeClaimTemplates}.
+\file{examples/k8s/job-init.example.yaml} shows a Job with an init container
+that waits for a port, \code{restartPolicy: OnFailure}, and \code{backoffLimit}.
+Staff confirm its \code{backoffLimit} notes by December 4. Neither example uses
+the names, images, or ports of the HW3 stack.
+
+\section{Deliverables}\label{sec:deliverables}
+\begin{itemize}
+\item All source code, a lockfile or equivalent that pins dependencies, and the
+  commit of your HW2 baseline.
+\item The Dockerfiles and all the Kubernetes manifests (Section~\ref{sec:readme}).
+\item \file{README.md}, as Section~\ref{sec:readme} describes, with the staff
+  steps and the rubric index.
+\item The unedited \file{report.json}, \file{trace.jsonl}, final packets, and
+  ledger export for each run that your report cites.
+\item The output of both test commands in the cluster.
+\item The report (Section~\ref{sec:report}), as \file{REPORT.md} or a PDF.
+\item A contribution statement that says who did what, including the work of
+  AI assistants.
+\item No API keys and no Secret values, in any file.
+\end{itemize}
+
+\section{Submissions}
+
+Submit on CourseWorks (Canvas), in the HW3 assignment, and follow the
+instructions on the assignment page.
+
+\section{Academic integrity and AI tools}
+
+You can use AI assistants to learn, debug your own code, review a design, or
+complete small sections of code through autocomplete. Do not ask an agent to
+complete the entire assignment and submit its output. You are responsible for
+every line you submit, and you must be able to explain the entire submission.
+The individual exams test this knowledge.
+
+Your agent must keep the canonical corpus, the queries, the candidates, and the
+answer key immutable. Only the agent that you build writes the evidence
+packets. The course enforces its AI-use policy strictly.
+
+\end{document}
