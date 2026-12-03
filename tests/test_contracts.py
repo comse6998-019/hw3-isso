@@ -302,3 +302,11 @@ def test_ledger_rules_catch_breaks():
         if r["call_id"] == "call-0003": r["attempt"] = 1
     for bad in (two_starts, two_ends, early, orphan, attempt):
         with pytest.raises(AssertionError): check_ledger(bad, ev)
+
+def test_trace_example_follows_hw2_shapes():
+    ev = trace_events()
+    write = next(i for i, e in enumerate(ev) if e["kind"] == "tool_request" and e["tool"] == "append_evidence")
+    assert set(ev[write]["args"]) == {"item"}
+    assert ev[write - 1]["kind"] == "model_call" and ev[write - 1]["role"] == "evidence"
+    restores = [e for e in ev if e["kind"] == "tool_request" and e["tool"] == "restore_packets"]
+    assert restores and all(isinstance(e["args"].get("packets"), dict) for e in restores)

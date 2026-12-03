@@ -44,6 +44,8 @@ def test_dry_run_client(path):
         pytest.skip("kubectl is not installed")
     run = subprocess.run(["kubectl", "apply", "--dry-run=client", "--validate=false", "-f", str(path)],
                          capture_output=True, text=True, timeout=60)
-    if run.returncode != 0 and any(s in run.stderr for s in ("connection refused", "Unable to connect", "no route to host", "i/o timeout")):
+    if run.returncode != 0 and any(s in run.stderr for s in ("connection refused", "Unable to connect", "no route to host", "i/o timeout",
+                                                                  "no such host", "operation not permitted", "network is unreachable",
+                                                                  "couldn't get current server API group list")):
         pytest.skip("kubectl needs an API server here: " + run.stderr.strip()[:200])
     assert run.returncode == 0, run.stderr

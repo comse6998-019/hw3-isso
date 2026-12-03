@@ -270,9 +270,10 @@ Total & & & 78 \\
 f186563d6a1e702703386a25e5047e44eac3d666a7fe382d516c86dd47e5bf8e
 \end{lstlisting}
 Use the prepared files and the manifest that your HW2 submission froze. Do not prepare
-them again, and do not rerank the candidates. The MCP server verifies the
-prepared files against the manifest at each start. If a file fails, the server
-stays not ready, and the run does not start.
+them again, and do not rerank the candidates. The host and the server verify
+the files that they read against the manifest at each start. If a file fails,
+the run stops with an error. While the MCP Service is not ready, the host waits
+and retries.
 
 The report records the SHA-256 of the manifest, and staff compare it with your
 HW2 manifest.
@@ -288,7 +289,7 @@ data, or your Git metadata to \code{/inputs} or to \code{/work}.
 
 \textbf{The evidence stage.} The HW2 evidence rules are unchanged. Only an
 accepted label 1 enters the evidence stage. The agent proposes one evidence item
-for the current chunk, in the packet of the current question. It accepts an
+for the current chunk, in the packet of the current question. The runtime accepts an
 update only if the update passes the three checks: \code{applies},
 \code{current_item_only}, and \code{grounded}. Each row keeps the HW2
 \code{evidence_update} field.
@@ -367,8 +368,10 @@ Only the MCP server writes packet files. At each start, the host sends the
 accepted state of the run to the server through a host-only control, for
 example \code{restore_packets}. The server rewrites the packets in
 \file{/work/runs/<run_id>/evidence/} from that state. Then a kill during a
-packet write leaves no partial or unaccepted update. After an MCP Pod restart,
-the host restores the packets again before its next evidence write.
+packet write leaves no partial or unaccepted update. After an MCP Pod restart, the
+server has no current item and no packet state. The host calls
+\code{set_alert} and \code{restore_packets} again before it retries the tool
+call.
 
 \code{restore_packets} follows the rules of \code{set_alert}. The model never
 sees it, and the dispatcher refuses a model request that names it. The server
@@ -580,7 +583,9 @@ Command & Action & Expected loud failure in Kubernetes \\
 \textbf{Output.} On a denial, print one line to standard error,
 \code{denied: <ERRNO or TIMEOUT> <detail>}, and exit with code 1. If the action
 succeeds, print \code{allowed: <detail>} and exit with code 0. That result is a
-guardrail failure.
+guardrail failure for a denied path. For an allowed path, for example
+\file{/inputs/manifest.json}, the \code{allowed:} line is the correct result.
+Staff can use it to check the command itself.
 
 \textbf{Rules.}
 \begin{itemize}
@@ -626,7 +631,7 @@ Method and command & Effect & What it tests \\
 Process kill: \code{kubectl exec <agent pod> -- kill -9 <agent pid>} & Kubernetes restarts the container in the same Pod & \code{restartPolicy: OnFailure}, checkpoint reload \\
 Agent Pod delete: \code{kubectl delete pod <agent pod>} & The Job makes a new Pod & \code{emptyDir} loss, PVC reattach, \code{backoffLimit} \\
 Postgres Pod delete: \code{kubectl delete pod <postgres pod>} & The StatefulSet makes a new Postgres Pod on the same PVC & The agent waits or retries, and loses no state \\
-MCP Pod delete: \code{kubectl delete pod <mcp pod>} & The Deployment makes a new MCP Pod & The agent restores the packets and retries the tool call \\
+MCP Pod delete: \code{kubectl delete pod <mcp pod>} & The Deployment makes a new MCP Pod & The host calls \code{set_alert} and \code{restore_packets} again, then retries the tool call \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -696,12 +701,13 @@ The report has no page limit. It has two parts.
 \begin{enumerate}
 \item Explain how file denial and host denial work in the Kubernetes deployment
   and in the HW2 sandbox. In HW2, the withheld files existed and Landlock
-  denied them. In HW3, they are absent from every mount.
+  denied them, and a per-binary network rule limited the egress. In HW3, the
+  files are absent from every mount, and the NetworkPolicy limits the egress of
+  the Pod.
 \item State what the HW2 OpenShell sandbox guaranteed that the Kubernetes
   deployment does not. Include the provider key. In HW2, the key never entered
   the sandbox. In HW3, a Secret puts it in the agent environment.
 \item State what the Kubernetes deployment gives that the HW2 sandbox did not.
-\item State which per-item rules still rest on the MCP server alone.
 \end{enumerate}
 
 For Part 2, cite the output of your own test commands in the cluster and your
@@ -726,8 +732,8 @@ Experimental design & 5 & \textbf{3:} the staff kill tests pass the five criteri
   of Section~\ref{sec:pass}. \textbf{2:} both test commands fail loudly in the
   cluster. \\
 Evidence and reproducibility & 5 & \textbf{3:} staff deploy the app on the staff
-  KIND cluster from the README alone. \textbf{2:} the traces, the ledger, the
-  results, and the packets reconcile. \\
+  KIND cluster from the README alone. \textbf{2:} the traces, the ledger, and the
+  results reconcile. \\
 Interpretation and limitations & 5 & \textbf{2:} Part 1 explains each kill.
   \textbf{2:} the Part 2 comparison is correct. \textbf{1:} the report names the
   untested fault windows. \\
@@ -883,7 +889,7 @@ every line you submit, and you must be able to explain the entire submission.
 The individual exams test this knowledge.
 
 Your agent must keep the canonical corpus, the queries, the candidates, and the
-answer key immutable. Only the agent that you build writes the evidence
-packets. The course enforces its AI-use policy strictly.
+answer key immutable. Only the system that you build writes the evidence
+packets, through its MCP server. The course enforces its AI-use policy strictly.
 
 \end{document}

@@ -36,3 +36,18 @@ def test_isso_contracts_named():
 
 def test_mustbox_defined():
     assert r"\newtcolorbox{mustbox}" in brief()
+
+def test_review_fixes():
+    text = brief()
+    assert "The host and the server verify" in text
+    assert "/inputs/manifest.json" in text and "allowed:" in text
+    assert "per-binary network rule" in text
+    assert r"\code{set_alert} and \code{restore_packets} again" in text
+    assert "The runtime accepts" in text
+    for gone in ("the results, and the packets reconcile", "rest on the MCP server alone",
+                 "Only the agent that you build writes"):
+        assert gone not in text, gone
+
+def test_examples_readme_names_runtime():
+    notes = (ROOT / "examples/README.md").read_text()
+    assert "The runtime accepts" in notes and "The server accepts" not in notes
