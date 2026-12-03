@@ -1,0 +1,9 @@
+{"call_id": "call-0001", "run_id": "run-001", "alert_id": "dev-q07::about-your-visa::7", "attempt": 1, "status": "call_started", "ts": 1796119202.0}
+{"call_id": "call-0001", "run_id": "run-001", "alert_id": "dev-q07::about-your-visa::7", "attempt": 1, "status": "call_finished", "ts": 1796119205.0, "usage": {"input": 1200, "output": 90}}
+{"call_id": "call-0002", "run_id": "run-001", "alert_id": "dev-q07::about-your-visa::7", "attempt": 1, "status": "call_started", "ts": 1796119208.0}
+{"call_id": "call-0003", "run_id": "run-001", "alert_id": "dev-q07::about-your-visa::7", "attempt": 2, "status": "call_started", "ts": 1796119305.0}
+{"call_id": "call-0003", "run_id": "run-001", "alert_id": "dev-q07::about-your-visa::7", "attempt": 2, "status": "call_finished", "ts": 1796119310.0, "usage": {"input": 2600, "output": 150, "cache_read": 1000}}
+{"call_id": "call-0004", "run_id": "run-001", "alert_id": "dev-q07::about-your-visa::7", "attempt": 2, "status": "call_started", "ts": 1796119315.0}
+{"call_id": "call-0004", "run_id": "run-001", "alert_id": "dev-q07::about-your-visa::7", "attempt": 2, "status": "call_finished", "ts": 1796119320.0, "usage": {"input": 1900, "output": 210}}
+{"call_id": "call-0005", "run_id": "run-001", "alert_id": "dev-q01::applying-your-i-20ds-2019::1", "attempt": 2, "status": "call_started", "ts": 1796119325.0}
+{"call_id": "call-0005", "run_id": "run-001", "alert_id": "dev-q01::applying-your-i-20ds-2019::1", "attempt": 2, "status": "call_finished", "ts": 1796119330.0, "usage": {"input": 1500, "output": 350}}

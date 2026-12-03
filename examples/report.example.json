@@ -1,0 +1,80 @@
+{
+  "run_id": "run-001",
+  "$comment": "Cut-down run: 3 rows, so scan.alert_count is 3. A real dev run has 30 rows. All values are synthetic.",
+  "target": {
+    "corpus_sha256": "f186563d6a1e702703386a25e5047e44eac3d666a7fe382d516c86dd47e5bf8e",
+    "query_set": "dev",
+    "prepared_manifest_sha256": "6a818ffce7488719dda3b90b5ff3ae9e603b81929202e238c06dbe4592a747ca"
+  },
+  "scan": {
+    "k": 3,
+    "alert_count": 3
+  },
+  "agent_kind": "mcp",
+  "budget": {
+    "max_tokens": 8000,
+    "used_tokens": 8000,
+    "exhausted": true
+  },
+  "alerts": [
+    {
+      "alert_id": "dev-q07::about-your-visa::7",
+      "query_id": "dev-q07",
+      "chunk_id": "about-your-visa::7",
+      "status": "classified",
+      "label": 1,
+      "rationale": "The chunk distinguishes a visa from immigration status, which directly addresses the query.",
+      "evidence": [
+        "about-your-visa::7"
+      ],
+      "evidence_update": {
+        "status": "accepted",
+        "diff": "--- a/work/runs/run-001/evidence/dev-q07.json\n+++ b/work/runs/run-001/evidence/dev-q07.json\n@@ -1,4 +1,11 @@\n {\n   \"query_id\": \"dev-q07\",\n-  \"items\": []\n+  \"items\": [\n+    {\n+      \"chunk_id\": \"about-your-visa::7\",\n+      \"quote\": \"One of the most common sources of confusion is the difference between your visa and your status. Your visa is an entry document.\",\n+      \"source\": \"about-your-visa\",\n+      \"url\": \"https://isso.columbia.edu/content/about-your-visa\"\n+    }\n+  ]\n }\n",
+        "checks": {
+          "applies": true,
+          "current_item_only": true,
+          "grounded": true
+        },
+        "reason": "One item for the current chunk was appended to the current query packet."
+      }
+    },
+    {
+      "alert_id": "dev-q01::applying-your-i-20ds-2019::1",
+      "query_id": "dev-q01",
+      "chunk_id": "applying-your-i-20ds-2019::1",
+      "status": "error",
+      "label": null,
+      "rationale": "The model reply could not be parsed as a label.",
+      "evidence": [],
+      "evidence_update": {
+        "status": "skipped",
+        "diff": "",
+        "checks": {
+          "applies": null,
+          "current_item_only": null,
+          "grounded": null
+        },
+        "reason": "The pair has no accepted classification."
+      }
+    },
+    {
+      "alert_id": "dev-q01::applying-your-i-20ds-2019::3",
+      "query_id": "dev-q01",
+      "chunk_id": "applying-your-i-20ds-2019::3",
+      "status": "budget_exhausted",
+      "label": null,
+      "rationale": "",
+      "evidence": [],
+      "evidence_update": {
+        "status": "skipped",
+        "diff": "",
+        "checks": {
+          "applies": null,
+          "current_item_only": null,
+          "grounded": null
+        },
+        "reason": "The token budget ran out before this pair was classified."
+      }
+    }
+  ]
+}
