@@ -38,7 +38,7 @@ def test_mustbox_defined():
     assert r"\newtcolorbox{mustbox}" in brief()
 
 def test_review_fixes():
-    text = brief()
+    text = " ".join(brief().split())
     assert "the host and the server verify" in text.lower()
     assert "/inputs/manifest.json" in text and "allowed:" in text
     assert "per-binary network rule" in text
