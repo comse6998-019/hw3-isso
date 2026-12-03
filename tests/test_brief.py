@@ -39,7 +39,7 @@ def test_mustbox_defined():
 
 def test_review_fixes():
     text = brief()
-    assert "The host and the server verify" in text
+    assert "the host and the server verify" in text.lower()
     assert "/inputs/manifest.json" in text and "allowed:" in text
     assert "per-binary network rule" in text
     assert r"\code{set_alert} and \code{restore_packets} again" in text
@@ -51,3 +51,10 @@ def test_review_fixes():
 def test_examples_readme_names_runtime():
     notes = (ROOT / "examples/README.md").read_text()
     assert "The runtime accepts" in notes and "The server accepts" not in notes
+
+def test_query_set_section_wording():
+    text = brief()
+    assert r"\section{The three query sets}" in text
+    assert r"\lstinputlisting{scan/dev.toml}" in text
+    assert "only selects the query set" in text
+    assert r"\$25" not in text

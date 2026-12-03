@@ -242,13 +242,12 @@ spec:
 \end{itemize}
 \end{mustbox}
 
-\section{Targets: the three query sets}\label{sec:targets}
+\section{The three query sets}\label{sec:targets}
 
-HW2 froze one candidate list for each query set, with \code{k = 3}. HW3 uses
-the same frozen lists. Each query set is one target, and each run covers one
-target in full. The \code{[scan]} blocks are in \file{briefs/scan/}. Each block
-pins the HW1 corpus version \code{f186563d6a1e}, \code{k = 3}, and one query
-set.
+\textbf{What one run does.} One run labels every pair of one query set. In HW2,
+you froze a candidate list for each query set: the three passages that your HW1
+retrieval returned for each question (\code{k = 3}). HW3 uses the same lists,
+with no change. Staff start one run for each query set.
 
 \begin{center}
 \small
@@ -265,42 +264,50 @@ Total & & & 78 \\
 \end{tabularx}
 \end{center}
 
-\textbf{The frozen inputs.} The source corpus has this SHA-256:
+\textbf{What the \code{[scan]} block does.} The \code{[scan]} block of the
+config only selects the query set of the run. It scans nothing. The name comes
+from the class HW3, which scans software repositories. Copy one of the three
+blocks from \file{briefs/scan/} into your config, unchanged. This is the
+development block:
+
+\lstinputlisting{scan/dev.toml}
+
+The block also pins the HW1 corpus version and \code{k}, so that a run cannot
+use other inputs.
+
+\textbf{Use your frozen HW2 inputs.} Use the prepared files and the manifest
+that your HW2 submission froze. Do not prepare them again, and do not rerank
+the candidates. The source corpus has this SHA-256:
 \begin{lstlisting}
 f186563d6a1e702703386a25e5047e44eac3d666a7fe382d516c86dd47e5bf8e
 \end{lstlisting}
-Use the prepared files and the manifest that your HW2 submission froze. Do not prepare
-them again, and do not rerank the candidates. The host and the server verify
-the files that they read against the manifest at each start. If a file fails,
-the run stops with an error. While the MCP Service is not ready, the host waits
-and retries.
 
-The report records the SHA-256 of the manifest, and staff compare it with your
-HW2 manifest.
+At each start, the host and the server verify the files that they read against
+the manifest. If a file fails, the run stops with an error. While the MCP
+Service is not ready, the host waits and retries. The report records the
+SHA-256 of the manifest, and staff compare it with your HW2 manifest.
 
-\textbf{Items and order.} Each candidate is an item, identified by its HW2
-alert ID, \code{<query_id>::<chunk_id>}. Rows keep the order of the frozen
-candidate list. The examples \file{examples/candidates.*.example.json} show the
-three lists.
+\textbf{IDs and order.} Each pair keeps its HW2 alert ID,
+\code{<query_id>::<chunk_id>}. The rows of \file{report.json} keep the order of
+the frozen candidate list. The files \file{examples/candidates.*.example.json}
+show the three lists.
 
 \textbf{The answer key.} \file{labels/dev.worksheet.json} is open to you and
 never to your agent, as in HW1 and HW2. Do not copy it, the original embedding
 data, or your Git metadata to \code{/inputs} or to \code{/work}.
 
-\textbf{The evidence stage.} The HW2 evidence rules are unchanged. Only an
-accepted label 1 enters the evidence stage. The agent proposes one evidence item
-for the current chunk, in the packet of the current question. The runtime accepts an
-update only if the update passes the three checks: \code{applies},
+\textbf{The evidence stage.} The HW2 evidence rules do not change. Only a pair
+with an accepted label 1 enters the evidence stage. The agent proposes one
+evidence item for that passage, in the packet of its question. The runtime
+accepts the update only if it passes the three checks: \code{applies},
 \code{current_item_only}, and \code{grounded}. Each row keeps the HW2
-\code{evidence_update} field.
+\code{evidence_update} field, and the HW2 ISSO brief gives the details.
 
-The HW2 ISSO brief gives the details.
-
-\textbf{Cost.} A full run on all three query sets must fit in the \$25 key.
+\textbf{Cost.}
 % OPEN: feasibility task 2. The per-alert token cost has no result on the build day.
 The token cost for each pair on the university endpoint is to follow. Measure
-your own cost on a small run first. Then set \code{budget.max_tokens} so that a
-full run stays under the cap.
+your own cost on a small run first. Then set \code{budget.max_tokens} so that
+the three full runs stay within the budget of your key.
 
 \section{Durable state and resume}\label{sec:state}
 
