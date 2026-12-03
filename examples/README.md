@@ -31,7 +31,3 @@ The charge is 8000 tokens: 7200 input and 800 output. That sum equals `budget.us
 The tool names come from the `hw2-isso` example trace. Your host discovers your own names through `tools/list`. `restore_packets` is a host-only control, as `set_alert` is in HW2. It never appears in the discovery list, and the dispatcher refuses a model request for it.
 
 Its `packets` argument carries the accepted items of each packet. In both attempts of the example, no item is accepted yet, so the map is empty. The trace marks its events with `host_only: true`, an extra field.
-
-## Hashes
-
-The report echoes the corpus hash and the manifest hash of the `hw2-isso` example. Your report echoes the hash of your own frozen HW2 manifest.

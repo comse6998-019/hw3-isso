@@ -310,3 +310,9 @@ def test_trace_example_follows_hw2_shapes():
     assert ev[write - 1]["kind"] == "model_call" and ev[write - 1]["role"] == "evidence"
     restores = [e for e in ev if e["kind"] == "tool_request" and e["tool"] == "restore_packets"]
     assert restores and all(isinstance(e["args"].get("packets"), dict) for e in restores)
+
+def test_report_has_no_hash_fields():
+    target = schema("report")["properties"]["target"]
+    assert target["required"] == ["query_set"]
+    assert not {"corpus_sha256", "prepared_manifest_sha256"} & set(target["properties"])
+    assert not {"corpus_sha256", "prepared_manifest_sha256"} & set(load_report()["target"])

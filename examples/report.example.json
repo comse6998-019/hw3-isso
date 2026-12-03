@@ -2,9 +2,7 @@
   "run_id": "run-001",
   "$comment": "Cut-down run: 3 rows, so scan.alert_count is 3. A real dev run has 30 rows. All values are synthetic.",
   "target": {
-    "corpus_sha256": "f186563d6a1e702703386a25e5047e44eac3d666a7fe382d516c86dd47e5bf8e",
-    "query_set": "dev",
-    "prepared_manifest_sha256": "6a818ffce7488719dda3b90b5ff3ae9e603b81929202e238c06dbe4592a747ca"
+    "query_set": "dev"
   },
   "scan": {
     "k": 3,

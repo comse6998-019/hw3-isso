@@ -275,17 +275,9 @@ development block:
 The block also pins the HW1 corpus version and \code{k}, so that a run cannot
 use other inputs.
 
-\textbf{Use your frozen HW2 inputs.} Use the prepared files and the manifest
-that your HW2 submission froze. Do not prepare them again, and do not rerank
-the candidates. The source corpus has this SHA-256:
-\begin{lstlisting}
-f186563d6a1e702703386a25e5047e44eac3d666a7fe382d516c86dd47e5bf8e
-\end{lstlisting}
-
-At each start, the host and the server verify the files that they read against
-the manifest. If a file fails, the run stops with an error. While the MCP
-Service is not ready, the host waits and retries. The report records the
-SHA-256 of the manifest, and staff compare it with your HW2 manifest.
+\textbf{Use your frozen HW2 inputs.} Use the prepared files that your HW2
+submission froze. Do not prepare them again, and do not rerank the candidates.
+While the MCP Service is not ready, the host waits and retries.
 
 \textbf{IDs and order.} Each pair keeps its HW2 alert ID,
 \code{<query_id>::<chunk_id>}. The rows of \file{report.json} keep the order of

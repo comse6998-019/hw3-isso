@@ -31,7 +31,7 @@ def test_open_comments():
 def test_isso_contracts_named():
     text = brief()
     for s in ("current_item_only", "grounded", "/work/runs/", "dev.worksheet.json", "PostgresSaver",
-              "restore_packets", "f186563d6a1e", "no_progress_limit", "ledger.schema.json"):
+              "restore_packets", "no_progress_limit", "ledger.schema.json"):
         assert s in text, s
 
 def test_mustbox_defined():
@@ -39,7 +39,6 @@ def test_mustbox_defined():
 
 def test_review_fixes():
     text = " ".join(brief().split())
-    assert "the host and the server verify" in text.lower()
     assert "/inputs/manifest.json" in text and "allowed:" in text
     assert "per-binary network rule" in text
     assert r"\code{set_alert} and \code{restore_packets} again" in text
@@ -58,3 +57,9 @@ def test_query_set_section_wording():
     assert r"\lstinputlisting{scan/dev.toml}" in text
     assert "only selects the query set" in text
     assert r"\$25" not in text
+
+def test_no_hashes():
+    low = brief().lower()
+    assert "sha-256" not in low and "f186563d6a1e70" not in low
+    notes = (ROOT / "examples/README.md").read_text().lower()
+    assert "hash" not in notes
